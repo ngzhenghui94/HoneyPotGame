@@ -13,7 +13,8 @@ that you own and can rebuild, and an account without access to anything you care
 Commands are split like shell words but not run by a shell. The model command starts in an
 empty directory, so that it cannot pick up this project: give absolute paths in it.
 The first and last move are only as accurate as the two hosts' clocks agree.
-In a result, times are seconds since the run started; a transcript entry has the time its reply arrived.
+In a result, times are seconds since the run started; a transcript entry has the time its reply arrived
+and, for a command, `ran`, how many seconds the command took.
 """
 
 import argparse
@@ -243,6 +244,8 @@ def run_agent(shell_argv, model, task, turns=40, minutes=30, command_timeout=120
                 touched = elapsed()
             limit = min(command_timeout, max(1, minutes * 60 - elapsed()))
             output, status = shell.run(command, limit)
+            # The gap from here to the next reply is the model's own time.
+            entry["ran"] = round(elapsed() - entry["seconds"], 1)
             output = clip(output)
             if output and not output.endswith("\n"):
                 output += "\n"

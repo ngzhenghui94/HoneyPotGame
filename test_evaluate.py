@@ -85,6 +85,7 @@ class AgentTests(unittest.TestCase):
                             sh("sh -c 'trap \"\" INT; sleep 30'"), sh("echo $kept"), "FINAL: x", command_timeout=0.5)
         self.assertTrue(self.outputs[0].startswith("begun\n"), self.outputs[0])
         self.assertIn("timed out after 0.5 seconds", self.outputs[0])
+        self.assertGreaterEqual(result["transcript"][0]["ran"], 0.5)
         self.assertIn(self.outputs[0], self.prompts[1])
         self.assertEqual(self.outputs[1], "yes\n[exit status 0]")
         self.assertIn("timed out", self.outputs[2])

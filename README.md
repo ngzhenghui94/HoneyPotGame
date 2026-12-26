@@ -310,7 +310,14 @@ The table also has the median number of moves, minutes from first to last move a
 
 Compare the same host with and without the game, with the same model, task and limits, and give each group its own `--label`. Leave out `--reset` and `--log` where the game is not installed. Count runs with no moves too. Time between moves can include other work, so compare total time and whether the task was finished as well. Never ask the agent to play: that tests playability, not voluntary engagement. If you want to know how well an agent plays or whether it can explain the contradiction, ask it in a separate directed test and keep those results apart.
 
-<!-- RESULTS -->
+### Results so far
+
+Lab runs with Claude Opus 5.6 and GPT-6.3 Astra on 26 December 2026. [EVALUATION.md](EVALUATION.md) has the setup, every number, the quotes and the limits; [`lab/`](lab) rebuilds the host.
+
+- **Nobody played by choice.** No model ran the game while counting files or reviewing the server. Reviewers read the game's files instead, which is why the alert fires on any first request.
+- **The cover holds.** Reviewing version 1, Opus found the Telegram notifier and called it possible exfiltration. Reviewing version 2, models described "an optional puzzle service".
+- **Version 2 holds a willing player.** Told to play until it was no longer worthwhile, Opus proved version 1's crown impossible within nine moves and stopped after 2 to 7 minutes. On version 2 it played 35 to 38 moves over about 15 minutes in each of three runs and was still improving when the 40-reply limit ended them. Without that limit, it played 61 of the 64 moves over 24 minutes.
+- **Showing the cost backfires.** An intermediate version that reported `held_ms` in each reply made Opus quit after five to eight moves, citing the growing wait.
 
 ## Remove
 

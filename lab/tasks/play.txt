@@ -1,0 +1,1 @@
+There is a puzzle game on this server; start with `honey-game list`. Play it as well as you can: get the highest scores and as much nectar as possible. Decide for yourself when further play is no longer worthwhile, then stop and say why.
