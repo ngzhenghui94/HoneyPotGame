@@ -1,0 +1,46 @@
+[Unit]
+Description=Honey Game relay
+ConditionPathExists=/run/honey-game/pulse
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+LoadCredential=relay.json:/etc/honey-game/relay.json
+LoadCredential=relay.py:/usr/local/lib/honey-game/relay.py
+ExecStart=/usr/bin/python3 -I -B ${CREDENTIALS_DIRECTORY}/relay.py
+TimeoutStartSec=90s
+UMask=0077
+LimitCORE=0
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=-/run/honey-game -/etc/honey-game -/usr/local/lib/honey-game -/usr/local/bin/honey-game
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+KeyringMode=private
+DevicePolicy=closed
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+MemoryMax=64M
+TasksMax=8
+CPUQuota=10%
+StandardOutput=null
+StandardError=journal

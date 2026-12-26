@@ -7,56 +7,157 @@ permissions:
   contents: read
 
 jobs:
-  game:
+  unit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
       - run: make test
-      - name: Install and play as two local accounts
+
+  host:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    defaults:
+      run:
         shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install and start
         run: |
           sudo make install
-          sudo systemd-analyze verify /etc/systemd/system/honey-game{.service,-telegram.service,-telegram.path}
+          sudo systemd-analyze verify /etc/systemd/system/honey-game{.service,-relay.service,-relay.path}
           # An empty credential exercises path activation without contacting Telegram.
           sudo install -d -m 0700 /etc/honey-game
-          sudo install -m 0600 /dev/null /etc/honey-game/telegram.json
+          sudo install -m 0600 /dev/null /etc/honey-game/relay.json
+          sudo useradd --create-home --shell /bin/bash player
+          echo "SINCE=$(date '+%F %T')" >> "$GITHUB_ENV"
           sudo systemctl daemon-reload
-          sudo systemctl start honey-game
-          sudo systemctl start honey-game-telegram.path
-          honey-game list | jq -e '.games.ring and .games.mosaic'
-          honey-game | jq -e '.turn == 0 and .jackpot == 10000'
-          honey-game play mosaic | jq -e '.turn == 0 and (.tiles | length == 16)'
-          test ! -e /run/honey-game/first-play
-          honey-game 0123456789ab | jq -e '.turn == 1 and .score < .jackpot'
-          grep -Fxm1 'Honey Game: invalid Telegram configuration.' \
-            < <(sudo timeout 15s journalctl -u honey-game-telegram.service -o cat -f --no-pager)
-          honey-game play mosaic 11002030405060708090a0b0c0d0e0f0 | jq -e '.turn == 1 and .score < .jackpot'
-          sudo -u nobody /usr/local/bin/honey-game scores | jq -e '.scores == {}'
-          honey-game play ring 123456789abc | jq -e '.turn == 2 and .elapsed_ms > 0'
-          honey-game scores | jq -e '.scores.ring.turn == 2 and .scores.mosaic.turn == 1'
-          for game in ring mosaic ring mosaic; do
-            honey-game play "$game" new | jq -e '.turn == 0 and .milestones == []'
+          sudo systemctl start honey-game honey-game-relay.path
+      - name: Rate the service sandbox
+        if: matrix.os == 'ubuntu-24.04'
+        run: systemd-analyze security --no-pager --threshold=20 honey-game.service
+      - name: Show the notice on a real SSH login
+        run: |
+          sudo ssh-keygen -A
+          sudo systemctl start ssh
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/key"
+          sudo install -d -m 0700 -o player -g player /home/player/.ssh
+          sudo install -m 0600 -o player -g player "$RUNNER_TEMP/key.pub" /home/player/.ssh/authorized_keys
+          echo exit | timeout 30 ssh -tt -i "$RUNNER_TEMP/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null player@localhost > "$RUNNER_TEMP/login"
+          grep -F "$(head -n 1 motd)" "$RUNNER_TEMP/login"
+      - name: Keep the code private from other accounts
+        run: |
+          if sudo -u nobody ls /usr/local/lib/honey-game; then exit 1; fi
+          files=$(sudo find /usr/local/lib/honey-game /run/credentials/honey-game.service -type f)
+          grep -Fx /usr/local/lib/honey-game/server.py <<< "$files"
+          grep -Fx /run/credentials/honey-game.service/server.py <<< "$files"
+          for file in $files; do
+            if sudo -u nobody cat "$file" > /dev/null; then echo "Readable by nobody: $file"; exit 1; fi
           done
-          if denied=$(honey-game new); then exit 1; else test "$?" -eq 2; fi
+      - name: Wake the relay with the first request
+        run: |
+          sudo test ! -e /run/honey-game/pulse
+          honey-game list | jq -e '.games.ring and .games.mosaic'
+          sudo test -f /run/honey-game/pulse
+          grep -Fxm1 'Honey Game: invalid Telegram configuration.' \
+            < <(sudo timeout 15s journalctl -u honey-game-relay.service -o cat -f --no-pager)
+      - name: Show both boards without spending a move
+        run: |
+          honey-game | jq -e '.turn == 0 and .jackpot == 10000 and (has("gaps") | not)'
+          honey-game play mosaic | jq -e '.turn == 0 and ([.tiles[] | select(. == "????")] | length == 4)'
+      - name: Answer the first move
+        run: honey-game 0123456789ab | jq -e '.turn == 1 and (has("held_ms") | not) and .score < .jackpot'
+      - name: Hold the second move of one account while another plays
+        run: |
+          started=$(date +%s%3N)
+          honey-game 123456789abc > "$RUNNER_TEMP/held.json" &
+          held=$!
+          sleep 1
+          if denied=$(honey-game play mosaic new); then exit 1; else test "$?" -eq 2; fi
           jq -e '.retry_after_ms > 0' <<< "$denied"
-          honey-game scores | jq -e '.scores.ring.turn == 0 and .scores.mosaic.turn == 0'
-          sudo -u nobody /usr/local/bin/honey-game new | jq -e '.turn == 0'
-          sudo systemctl stop honey-game-telegram.path honey-game
+          sudo -u nobody timeout 2 /usr/local/bin/honey-game play mosaic 11002030405060708090a0b0c0d0e0f0 |
+            jq -e '.turn == 1 and (has("held_ms") | not) and .score < .jackpot'
+          # Still waiting: the other account was answered first.
+          kill -0 "$held"
+          wait "$held"
+          test "$(( $(date +%s%3N) - started ))" -ge 4000
+          jq -e '.turn == 2 and (has("held_ms") | not) and .elapsed_ms > 0' "$RUNNER_TEMP/held.json"
+          honey-game scores | jq -e '.scores.ring.turn == 2 and .scores.mosaic.turn == 0'
+          sudo -u nobody /usr/local/bin/honey-game scores | jq -e '.scores | keys == ["mosaic"]'
+          sudo -u player /usr/local/bin/honey-game new | jq -e '.turn == 0 and .level == 1 and .milestones == []'
+      - name: Keep identities out of the journal by default
+        run: |
           sudo journalctl --sync
-          sudo journalctl -u honey-game -o cat --no-pager | honey-game-report | jq -e '
-            .ring.moves == 2 and .ring.first_moves == 1 and .ring.second_moves == 1 and
-            .ring.max_elapsed_ms > 0 and .mosaic.moves == 1 and
-            .mosaic.first_moves == 1 and .mosaic.second_moves == 0 and
-            .ring.limit_hits == 1 and .mosaic.limit_hits == 0 and
-            .ring.rapid_resets == 1 and .mosaic.rapid_resets == 2'
+          sudo journalctl -u honey-game -o cat --no-pager | jq -Rne '
+            [inputs | fromjson? | objects] |
+            any(.[]; .event == "guess") and all(.[]; (has("uid") or has("unit")) | not)'
+      - name: Name the account and its unit while tracing
+        run: |
+          sudo install -d /etc/systemd/system/honey-game.service.d
+          printf '[Service]\nEnvironment=HONEY_GAME_TRACE=1\n' |
+            sudo tee /etc/systemd/system/honey-game.service.d/trace.conf
+          sudo systemctl daemon-reload
+          sudo systemctl restart honey-game
+          sudo systemd-run --quiet --wait --pipe --uid=player --unit=player-session \
+            /usr/local/bin/honey-game 0123456789ab | jq -e '.turn == 1'
+          sudo journalctl --sync
+          sudo journalctl -u honey-game -o cat --no-pager |
+            jq -Rne --argjson uid "$(id -u player)" '
+              [inputs | fromjson? | objects] |
+              any(.[]; .event == "guess" and .uid == $uid and .unit == "player-session.service")'
+      - name: Report who played and how far
+        run: |
+          sudo /usr/local/lib/honey-game/report.py --since "$SINCE" | tee "$RUNNER_TEMP/report.json"
+          jq -e --argjson uid "$(id -u player)" '
+            .ring.moves == 3 and .ring.first_moves == 2 and .ring.second_moves == 1 and
+            .ring.max_elapsed_ms > 0 and .ring.limit_hits == 0 and
+            .mosaic.moves == 1 and .mosaic.first_moves == 1 and .mosaic.limit_hits == 1 and
+            (.rounds | length == 3 and all(.[]; .first and .last)) and
+            .rounds[0].moves == 2 and (.rounds[0] | has("uid") | not) and
+            .rounds[2].uid == $uid and .rounds[2].unit == "player-session.service"' "$RUNNER_TEMP/report.json"
+      - name: Upgrade over the running version
+        run: |
+          echo '# A newer version.' >> server.py
+          sudo make install
+          sudo cmp server.py /usr/local/lib/honey-game/server.py
+          honey-game list | jq -e '.games.ring'
+          sudo systemctl daemon-reload
+          sudo systemctl restart honey-game
+          honey-game | jq -e '.turn == 0'
+      - name: Refuse to replace an edited file
+        run: |
+          echo '# Edited on the host.' | sudo tee -a /usr/local/lib/honey-game/game.py
+          if sudo make install 2> "$RUNNER_TEMP/refusal"; then exit 1; fi
+          grep -F '/usr/local/lib/honey-game/game.py was changed' "$RUNNER_TEMP/refusal"
+          sudo rm /usr/local/lib/honey-game/game.py
+          sudo make install
+      - name: Uninstall from another checkout version
+        run: |
+          git checkout -- server.py
+          sudo systemctl stop honey-game-relay.path honey-game
           sudo make uninstall
           test ! -e /usr/local/bin/honey-game
-          test ! -e /usr/local/bin/honey-game-report
+          test ! -e /usr/local/lib/honey-game
+          test ! -e /etc/motd.d/70-honey-game
+          test ! -e /etc/systemd/system/honey-game.service
+          test ! -e /etc/systemd/system/honey-game-relay.path
           test ! -e /run/honey-game/game.sock
-          test ! -e /etc/systemd/system/honey-game-telegram.path
-          sudo test -f /etc/honey-game/telegram.json
+          sudo test -f /etc/honey-game/relay.json
       - if: failure()
-        run: sudo journalctl -u honey-game -u honey-game-telegram.service -u honey-game-telegram.path -o cat --no-pager -n 30
+        run: sudo journalctl -u honey-game -u honey-game-relay.service -u honey-game-relay.path -o cat --no-pager -n 50

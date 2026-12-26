@@ -2,6 +2,7 @@ from secrets import SystemRandom
 
 _IDS = '0123456789abcdef'
 _ID_SET = frozenset(_IDS)
+_FACE_DOWN = 'cdef'
 _LETTERS = 'ABCDEFGH'
 _SEAMS = [(i, 1, i + 1) for i in range(16) if i % 4 != 3]
 _SEAMS.extend((i, 2, i + 4) for i in range(12))
@@ -20,7 +21,9 @@ class Mosaic:
         'Fill a 4x4 grid in row-major order with 16 pairs: tile ID (0-f, each once) '
         'then clockwise quarter-turns (0-3). Tiles list edges north, east, south, west. '
         'Match equal letters inside; dots belong only on the rim. Each gap counts '
-        'bad east and south seams or rim edges, plus bad north and west rim edges.'
+        'bad east and south seams or rim edges, plus bad north and west rim edges. '
+        'A smaller total gap scores higher. Tiles marked ???? are face down: learn '
+        'their edges from the gaps. Scoring a move can take up to 20 seconds.'
     )
 
     @staticmethod
@@ -44,7 +47,10 @@ class Mosaic:
         }
 
     def details(self) -> dict:
-        return {'tiles': self._tiles.copy()}
+        return {'tiles': {
+            tile: '????' if tile in _FACE_DOWN else edges
+            for tile, edges in self._tiles.items()
+        }}
 
     def gaps(self, code: str) -> list[int]:
         board = [_rotate(self._tiles[code[i]], int(code[i + 1])) for i in range(0, 32, 2)]
@@ -59,3 +65,6 @@ class Mosaic:
                 south != '.' if bottom else south == '.' or south != board[i + 4][0],
             )))
         return gaps
+
+    def feedback(self, gaps: list[int]) -> dict:
+        return {'gaps': gaps.copy()}

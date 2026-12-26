@@ -20,11 +20,11 @@ def main(args):
         return 2
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-            conn.settimeout(2)
+            conn.settimeout(60)
             conn.connect(SOCKET)
             conn.sendall(command.encode("ascii") + b"\n")
             with conn.makefile("rb") as reader:
-                result = json.loads(reader.readline(4096))
+                result = json.loads(reader.readline(16384))
     except (OSError, ValueError):
         print('{"error":"Honey Game service unavailable"}')
         return 1

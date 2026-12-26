@@ -1,0 +1,8 @@
+[Unit]
+Description=Honey Game relay
+
+[Path]
+PathChanged=/run/honey-game/pulse
+
+[Install]
+WantedBy=multi-user.target

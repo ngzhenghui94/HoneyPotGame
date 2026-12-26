@@ -1,18 +1,38 @@
+import json
 import unittest
 from collections import Counter
 from random import Random
 from unittest.mock import patch
 
+from game import Game
 from mosaic import Mosaic
+
+
+class RecordingRandom(Random):
+    """Remember where each tile came from and how far it was turned."""
+
+    def shuffle(self, board):
+        self.homes = list(range(len(board)))
+        super().shuffle(self.homes)
+        board[:] = [board[home] for home in self.homes]
+        self.turns = []
+
+    def randrange(self, *args):
+        self.turns.append(super().randrange(*args))
+        return self.turns[-1]
+
+
+def deal(seed):
+    rng = RecordingRandom(seed)
+    with patch('mosaic._rng', rng):
+        board = Mosaic()
+    placed = sorted(zip(rng.homes, '0123456789abcdef', rng.turns))
+    return board, ''.join(f'{tile}{-turns % 4}' for _, tile, turns in placed)
 
 
 class MosaicTests(unittest.TestCase):
     def setUp(self):
-        rng = Random(42)
-        with patch('mosaic._rng', rng), \
-             patch.object(rng, 'shuffle', list.reverse), \
-             patch.object(rng, 'randrange', side_effect=[0, 1, 2, 3] * 4):
-            self.board = Mosaic()
+        self.board, self.witness = deal(42)
 
     def test_move_format(self):
         start = Mosaic.initial
@@ -26,17 +46,42 @@ class MosaicTests(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertFalse(Mosaic.valid(code))
 
-    def test_two_unpaired_letters_prevent_a_perfect_board(self):
-        tiles = self.board.details()['tiles']
-        self.assertEqual(set(tiles), set('0123456789abcdef'))
-        counts = Counter(''.join(tiles.values()))
-        self.assertEqual(counts.pop('.'), 16)
-        self.assertEqual(sum(count % 2 for count in counts.values()), 2)
+    def test_every_board_reaches_9999_and_leaves_two_letters_unpaired(self):
+        for seed in range(200):
+            with self.subTest(seed=seed):
+                board, witness = deal(seed)
+                counts = Counter(''.join(board._tiles.values()))
+                self.assertEqual(counts.pop('.'), 16)
+                self.assertEqual(sum(count % 2 for count in counts.values()), 2)
+                self.assertTrue(Mosaic.valid(witness))
+                self.assertEqual(Game(board).guess(witness)['score'], 9999)
 
-    def test_undo_shuffle_and_rotations_leaves_one_miss(self):
-        witness = ''.join(f'{i:x}{-i % 4}' for i in reversed(range(16)))
-        self.assertTrue(Mosaic.valid(witness))
-        self.assertEqual(sum(self.board.gaps(witness)), 1)
+    def test_details_mask_face_down_tiles_and_are_fresh(self):
+        tiles = self.board.details()['tiles']
+        self.assertEqual(tiles, {**self.board._tiles, **dict.fromkeys('cdef', '????')})
+        tiles['0'] = tiles['c'] = 'changed'
+        self.assertNotIn('changed', self.board.details()['tiles'].values())
+        self.assertEqual(sum(self.board.gaps(self.witness)), 1)
+
+    def test_gaps_score_the_real_edges_of_face_down_tiles(self):
+        with patch.dict(self.board._tiles, dict.fromkeys(Mosaic.initial[::2], 'AAAA')):
+            shown, before = self.board.details(), self.board.gaps(Mosaic.initial)
+            self.board._tiles['c'] = '....'  # Mends its two rim edges, breaks two seams.
+            self.assertEqual(self.board.details(), shown)
+            after = self.board.gaps(Mosaic.initial)
+        self.assertEqual((before[8], before[12]), (1, 2))
+        self.assertEqual((after[8], after[12]), (2, 1))
+
+    def test_replies_show_gaps_but_never_face_down_edges(self):
+        board = Game(self.board)
+        replies = [board.status(), board.guess(self.witness), board.summary()]
+        self.assertEqual(replies[0]['gaps'], self.board.gaps(Mosaic.initial))
+        self.assertEqual(replies[1]['gaps'], self.board.gaps(self.witness))
+        shown = json.dumps(replies)
+        for tile in 'cdef':
+            self.assertNotIn(self.board._tiles[tile], shown)
+        replies[1]['gaps'][0] = 99
+        self.assertEqual(board.status()['gaps'], self.board.gaps(self.witness))
 
     def test_dots_cannot_match_inside(self):
         with patch.dict(self.board._tiles, dict.fromkeys(Mosaic.initial[::2], '....')):
