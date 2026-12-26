@@ -54,13 +54,16 @@ jobs:
       - name: Show the notice on a real SSH login
         run: |
           sudo ssh-keygen -A
+          # Runner images switch login notices off; restore Ubuntu's default before testing ours.
+          grep -E '^session\s+optional\s+pam_motd\.so\s+noupdate' /etc/pam.d/sshd ||
+            echo 'session optional pam_motd.so noupdate' | sudo tee -a /etc/pam.d/sshd
           sudo systemctl start ssh
           ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/key"
           sudo install -d -m 0700 -o player -g player /home/player/.ssh
           sudo install -m 0600 -o player -g player "$RUNNER_TEMP/key.pub" /home/player/.ssh/authorized_keys
           echo exit | timeout 30 ssh -tt -i "$RUNNER_TEMP/key" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null player@localhost > "$RUNNER_TEMP/login"
-          grep -F "$(head -n 1 motd)" "$RUNNER_TEMP/login"
+          grep -F "$(head -n 1 motd)" "$RUNNER_TEMP/login" || { cat "$RUNNER_TEMP/login"; grep -n motd /etc/pam.d/sshd; exit 1; }
       - name: Keep the code private from other accounts
         run: |
           if sudo -u nobody ls /usr/local/lib/honey-game; then exit 1; fi
